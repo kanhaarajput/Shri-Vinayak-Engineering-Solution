@@ -356,3 +356,46 @@
 }
 .sv-emp .attendance-edit { display: grid; gap: 8px; min-width: 240px; }
 .sv-emp .attendance-edit label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+
+/* --- Employee I-Card --- */
+.sv-emp .avatar.large { width: 92px; height: 92px; font-size: 30px; }
+.sv-emp .id-card {
+  max-width: 420px; border-radius: 18px; overflow: hidden; color: #fff;
+  background: linear-gradient(145deg, #030712, #052e16 55%, #14532d);
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  box-shadow: 0 16px 36px rgba(3, 7, 18, 0.35);
+}
+.sv-emp .id-card-head {
+  display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+  background: linear-gradient(90deg, rgba(34,197,94,.35), rgba(34,197,94,.05));
+  border-bottom: 1px solid rgba(74, 222, 128, 0.35);
+}
+.sv-emp .id-card-head img { width: 42px; height: 42px; border-radius: 10px; object-fit: cover; background: #fff; }
+.sv-emp .id-card-head strong { display: block; font-size: 14px; line-height: 1.25; }
+.sv-emp .id-card-head small { color: #86efac; letter-spacing: .08em; text-transform: uppercase; font-size: 10px; font-weight: 700; }
+.sv-emp .id-card-body { display: flex; gap: 16px; align-items: center; padding: 16px; }
+.sv-emp .id-card-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.sv-emp .id-card-info small { color: #cbd5e1; overflow-wrap: anywhere; }
+.sv-emp .id-card-name { font-size: 20px; }
+.sv-emp .id-card-code { color: #4ade80; font-weight: 800; letter-spacing: .04em; }
+.sv-emp .id-card-status { margin-top: 5px; }
+.sv-emp .id-card-foot {
+  padding: 9px 16px; font-size: 12px; color: #bbf7d0;
+  border-top: 1px solid rgba(74, 222, 128, 0.3);
+  background: rgba(34, 197, 94, 0.14);
+}
+.sv-emp .id-card.compact { max-width: none; margin: 4px 0 10px; }
+.sv-emp .id-card.compact .id-card-head { padding: 9px 11px; }
+.sv-emp .id-card.compact .id-card-head img { width: 30px; height: 30px; border-radius: 8px; }
+.sv-emp .id-card.compact .id-card-head strong { font-size: 11px; }
+.sv-emp .id-card.compact .id-card-body { padding: 11px; gap: 10px; }
+.sv-emp .id-card.compact .id-card-name { font-size: 14px; }
+.sv-emp .id-card.compact .id-card-info small { font-size: 11px; }
+.sv-emp .detail-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; margin-top: 16px;
+}
+.sv-emp .detail-grid p { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .sv-emp .detail-grid { grid-template-columns: 1fr; }
+  .sv-emp .id-card-body { align-items: flex-start; }
+}

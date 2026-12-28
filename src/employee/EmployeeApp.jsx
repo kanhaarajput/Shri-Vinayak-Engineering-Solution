@@ -43,6 +43,38 @@ function Avatar({ user, size = '' }) {
   return <span className={`avatar avatar-fallback ${size}`}>{initials}</span>;
 }
 
+const employeeCodeOf = (user) => user?.employeeCode || 'SV---';
+
+// Employee I-Card. compact = sidebar side card; full = profile / detail view.
+function EmployeeIdCard({ user, compact = false }) {
+  if (!user) return null;
+  return (
+    <div className={`id-card${compact ? ' compact' : ''}`}>
+      <div className="id-card-head">
+        <img src="/logo.jpeg" alt="Shri Vinayak logo" />
+        <div>
+          <strong>Shri Vinayak Engineering Solutions</strong>
+          <small>Employee Identity Card</small>
+        </div>
+      </div>
+      <div className="id-card-body">
+        <Avatar user={user} size={compact ? '' : 'large'} />
+        <div className="id-card-info">
+          <strong className="id-card-name">{user.name}</strong>
+          <span className="id-card-code">Employee ID: {employeeCodeOf(user)}</span>
+          <small>{user.position || user.requestedPosition || roleLabel(user)}</small>
+          {!compact && <small>Role: {roleLabel(user)}</small>}
+          {!compact && <small>Phone: {user.mobile || user.phone || '—'}</small>}
+          {!compact && user.email && <small>Email: {user.email}</small>}
+          {!compact && user.joiningDate && <small>Joining Date: {fmtDate(user.joiningDate)}</small>}
+          <span className="id-card-status"><Badge value={user.status} /></span>
+        </div>
+      </div>
+      {!compact && <div className="id-card-foot">IMT Manesar, Gurugram, Haryana</div>}
+    </div>
+  );
+}
+
 const NAV_ICONS = {
   dashboard: '▦', employees: '👥', attendance: '◉', leave: '☰',
   salary: '₹', payments: '⇄', jobs: '⚙', notices: '🔔', profile: '👤', settings: '⚙',
@@ -261,6 +293,9 @@ function EmployeeInner() {
             : 'Your account is inactive. Please contact the admin.'}
         </p>
         <p className="center applied-role">
+          <strong>Your Employee ID: {employeeCodeOf(me)}</strong>
+        </p>
+        <p className="center applied-role">
           <strong>Applied Role: {me.requestedPosition || 'Not selected'}</strong>
           {me.status === 'pending' ? ' — waiting for admin approval' : ''}
         </p>
@@ -304,6 +339,7 @@ function EmployeeInner() {
           </div>
           <span className="online-dot" title="Active" />
         </div>
+        <EmployeeIdCard user={me} compact />
         <nav>
           {tabs.map(([key, label]) => (
             <button key={key} className={view === key ? 'nav active' : 'nav'} onClick={() => setView(key)}>
@@ -405,7 +441,7 @@ function AuthScreen({ state, onLogin, onRegister, realLogin, realRegister, toast
 
   const authError = (e) => {
     if (e?.network) return 'The server is waking up, please wait and try again…';
-    if (e?.status === 401) return 'Incorrect email or password.';
+    if (e?.status === 401) return 'Incorrect Employee ID / email or password.';
     if (e?.status === 409) return 'This email is already registered. Please log in.';
     return e?.message || 'Something went wrong. Please try again.';
   };
@@ -417,10 +453,12 @@ function AuthScreen({ state, onLogin, onRegister, realLogin, realRegister, toast
       finally { setBusy(false); }
       return;
     }
+    const loginId = email.trim().toLowerCase();
     const user = state.users.find(
-      (u) => u.email.toLowerCase() === email.trim().toLowerCase() && u.password === password,
+      (u) => ((u.email || '').toLowerCase() === loginId
+        || (u.employeeCode || '').toLowerCase() === loginId) && u.password === password,
     );
-    if (!user) return setError('Incorrect email or password.');
+    if (!user) return setError('Incorrect Employee ID / email or password.');
     if (user.status === 'pending') return setError('Your registration is pending admin approval. You can log in after the admin assigns your role and position.');
     if (user.status === 'inactive') return setError('Your account is inactive. Please contact the admin.');
     setError('');
@@ -442,8 +480,13 @@ function AuthScreen({ state, onLogin, onRegister, realLogin, realRegister, toast
     if (state.users.some((u) => u.email.toLowerCase() === reg.email.trim().toLowerCase())) {
       return setError('This email is already registered.');
     }
+    const nextCodeNumber = state.users.reduce((m, u) => {
+      const n = /^SV(\d+)$/i.exec(u.employeeCode || '');
+      return Math.max(m, n ? Number(n[1]) : 0);
+    }, 0) + 1;
     onRegister({
       id: uid(), ...reg, email: reg.email.trim(), role: 'employee', position: '',
+      employeeCode: `SV${String(nextCodeNumber).padStart(3, '0')}`, 
       status: 'pending', monthlySalary: 0, shiftStart: '09:00', shiftEnd: '18:00',
       createdAt: new Date().toISOString(),
     });
@@ -466,7 +509,7 @@ function AuthScreen({ state, onLogin, onRegister, realLogin, realRegister, toast
 
         {mode === 'login' ? (
           <form onSubmit={(e) => { e.preventDefault(); login(form.email, form.password); }}>
-            <label>Email<input type="email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="your@email.com" /></label>
+            <label>Employee ID / Email<input type="text" autoComplete="username" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="SV001 or email" /></label>
             <label>Password<input type="password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} placeholder="Password" /></label>
             <button className="btn primary full" type="submit" disabled={busy}>{busy ? 'Connecting to the server…' : 'Log In'}</button>
             {DEMO_MODE && (
@@ -608,6 +651,7 @@ function Employees({ state, patch, isAdmin, meId, setToast }) {
   const [resetForm, setResetForm] = useState({ newPassword: '', confirmPassword: '' });
   const [resetError, setResetError] = useState('');
   const [busyId, setBusyId] = useState('');
+  const [viewing, setViewing] = useState(null); // employee whose I-Card/detail is open
   const [search, setSearch] = useState('');
   const [posFilter, setPosFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -617,7 +661,7 @@ function Employees({ state, patch, isAdmin, meId, setToast }) {
   const others = othersAll.filter((u) =>
     (posFilter === 'all' || u.position === posFilter) &&
     (statusFilter === 'all' || u.status === statusFilter) &&
-    (!q || [u.name, u.mobile, u.email, u.position, u.requestedPosition, roleLabel(u)].join(' ').toLowerCase().includes(q)));
+    (!q || [u.name, u.employeeCode, u.mobile, u.email, u.position, u.requestedPosition, roleLabel(u)].join(' ').toLowerCase().includes(q)));
   const teamStats = {
     total: othersAll.length,
     active: othersAll.filter((u) => u.status === 'active').length,
@@ -637,9 +681,39 @@ function Employees({ state, patch, isAdmin, meId, setToast }) {
     setToast(`${u.name} is now ${status}`);
   };
   const saveEdit = () => {
-    patch({ users: state.users.map((x) => (x.id === editing.id ? { ...editing, monthlySalary: Number(editing.monthlySalary) } : x)) });
+    const email = String(editing.email || '').trim().toLowerCase();
+    const code = String(editing.employeeCode || '').trim().toUpperCase();
+    if (!editing.name?.trim()) return setToast('Name is required.');
+    if (email && state.users.some((x) => x.id !== editing.id && (x.email || '').toLowerCase() === email)) {
+      return setToast('This email is already used by another employee.');
+    }
+    if (code && !/^SV\d+$/.test(code)) return setToast('Employee ID must be in SV001 format.');
+    if (code && state.users.some((x) => x.id !== editing.id && (x.employeeCode || '').toUpperCase() === code)) {
+      return setToast(`Employee ID ${code} is already used by another employee.`);
+    }
+    const normalizedCode = code ? `SV${String(Number(code.slice(2))).padStart(3, '0')}` : editing.employeeCode;
+    patch({ users: state.users.map((x) => (x.id === editing.id
+      ? { ...editing, email, employeeCode: normalizedCode, monthlySalary: Number(editing.monthlySalary) } : x)) });
     setEditing(null);
     setToast('Employee updated');
+    return undefined;
+  };
+
+  // Admin only: permanently delete an employee and their records.
+  const deleteUser = (u) => {
+    if (u.id === meId) return setToast('You cannot delete your own account.');
+    const activeAdmins = state.users.filter((x) => x.role === 'admin' && x.status === 'active').length;
+    if (u.role === 'admin' && activeAdmins <= 1) return setToast('You cannot delete the last admin.');
+    if (!confirm(`Delete ${u.name} (${employeeCodeOf(u)}) permanently? Their attendance, leave, and salary records will also be deleted. This cannot be undone.`)) return undefined;
+    patch({
+      users: state.users.filter((x) => x.id !== u.id),
+      attendance: state.attendance.filter((x) => x.uid !== u.id),
+      leaves: state.leaves.filter((x) => x.uid !== u.id),
+      salaries: state.salaries.filter((x) => x.uid !== u.id),
+    });
+    setViewing(null);
+    setToast(`${u.name} has been deleted.`);
+    return undefined;
   };
 
   // Admin only: set a new password for an employee. They are disconnected
@@ -690,6 +764,7 @@ function Employees({ state, patch, isAdmin, meId, setToast }) {
                   <Avatar user={u} />
                   <div>
                   <strong>{u.name}</strong> <Badge value={u.status} />
+                  <p className="applied-role"><strong>Employee ID: {employeeCodeOf(u)}</strong></p>
                   <p className="applied-role"><strong>Applied Role: {u.requestedPosition || 'Not selected'}</strong></p>
                   <p className="muted">{u.mobile} · {u.email} · {u.address || 'No address'} · Aadhaar ****{u.aadhaarLast4 || '----'} · UPI: {u.bankUpi || '—'}</p>
                   </div>
@@ -732,7 +807,7 @@ function Employees({ state, patch, isAdmin, meId, setToast }) {
         </div>
         <div className="team-toolbar">
           <label className="grow">Search
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Name, mobile, email, role, or position…" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Employee ID, name, mobile, email, role, or position…" />
           </label>
           <label>Position
             <select value={posFilter} onChange={(e) => setPosFilter(e.target.value)}>
@@ -750,20 +825,21 @@ function Employees({ state, patch, isAdmin, meId, setToast }) {
         </div>
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Name</th><th>Position</th><th>Mobile</th><th>Salary</th><th>Shift</th><th>Status</th>{isAdmin && <th>Action</th>}</tr></thead>
+            <thead><tr><th>Employee ID</th><th>Name</th><th>Position</th><th>Mobile</th><th>Salary</th><th>Shift</th><th>Status</th><th>Action</th></tr></thead>
             <tbody>
               {others.map((u) => (
                 <tr key={u.id}>
+                  <td><strong>{employeeCodeOf(u)}</strong></td>
                   <td><div className="person-cell"><Avatar user={u} size="small" /><div><strong>{u.name}</strong><br /><small>{u.email}</small></div></div></td>
                   <td>{u.position || '—'}<br /><small>Role: {roleLabel(u)}</small></td>
                   <td>{u.mobile}</td>
                   <td>{fmtMoney(u.monthlySalary)}</td>
                   <td>{u.shiftStart} – {u.shiftEnd}</td>
                   <td><Badge value={u.status} /></td>
-                  {isAdmin && (
-                    <td className="actions">
-                      <button className="btn small" onClick={() => setEditing({ ...u })}>Edit</button>
-                      {u.id !== meId && (
+                  <td className="actions">
+                      <button className="btn small" onClick={() => setViewing(u)}>View ID Card</button>
+                      {isAdmin && <button className="btn small" onClick={() => setEditing({ ...u })}>Edit</button>}
+                      {isAdmin && u.id !== meId && (
                         <>
                           <button className="btn small" disabled={busyId === u.id}
                             onClick={() => { setResetting(u); setResetForm({ newPassword: '', confirmPassword: '' }); setResetError(''); }}>
@@ -775,15 +851,17 @@ function Employees({ state, patch, isAdmin, meId, setToast }) {
                           </button>
                         </>
                       )}
-                      {u.role !== 'admin' && (u.status === 'active'
+                      {isAdmin && u.role !== 'admin' && (u.status === 'active'
                         ? <button className="btn small danger" onClick={() => setStatus(u, 'inactive')}>Deactivate</button>
                         : <button className="btn small primary" onClick={() => setStatus(u, 'active')}>Activate</button>)}
+                      {isAdmin && u.id !== meId && (
+                        <button className="btn small danger" onClick={() => deleteUser(u)}>Delete</button>
+                      )}
                     </td>
-                  )}
                 </tr>
               ))}
               {others.length === 0 && (
-                <tr><td colSpan="7" className="empty-cell">No employees found — try changing the search or filters.</td></tr>
+                <tr><td colSpan="8" className="empty-cell">No employees found — try changing the search or filters.</td></tr>
               )}
             </tbody>
           </table>
@@ -796,7 +874,24 @@ function Employees({ state, patch, isAdmin, meId, setToast }) {
             <h2>Edit Employee — {editing.name}</h2>
             <div className="grid2">
               <label>Name<input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} /></label>
-              <label>Mobile<input value={editing.mobile} onChange={(e) => setEditing({ ...editing, mobile: e.target.value })} /></label>
+              <label>Employee ID<input value={editing.employeeCode || ''} onChange={(e) => setEditing({ ...editing, employeeCode: e.target.value.toUpperCase() })} placeholder="SV001" /></label>
+              <label>Mobile / Phone<input value={editing.mobile || ''} onChange={(e) => setEditing({ ...editing, mobile: e.target.value })} /></label>
+              <label>Email<input type="email" value={editing.email || ''} onChange={(e) => setEditing({ ...editing, email: e.target.value })} /></label>
+              <label>Role
+                <select value={editing.role || 'employee'} onChange={(e) => setEditing({ ...editing, role: e.target.value })}>
+                  <option value="employee">Employee</option>
+                  <option value="manager">Manager</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </label>
+              <label>Status
+                <select value={editing.status || 'pending'} onChange={(e) => setEditing({ ...editing, status: e.target.value })}>
+                  <option value="pending">Pending</option>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </label>
+              <label>Joining Date<input type="date" value={editing.joiningDate || ''} onChange={(e) => setEditing({ ...editing, joiningDate: e.target.value })} /></label>
               <label>Position
                 <select value={editing.position} onChange={(e) => setEditing({ ...editing, position: e.target.value })}>
                   {POSITIONS.map((p) => <option key={p}>{p}</option>)}
@@ -811,6 +906,32 @@ function Employees({ state, patch, isAdmin, meId, setToast }) {
             <div className="actions">
               <button className="btn primary" onClick={saveEdit}>Save</button>
               <button className="btn" onClick={() => setEditing(null)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {viewing && (
+        <div className="modal-bg" onClick={() => setViewing(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h2>Employee Detail — {viewing.name}</h2>
+            <EmployeeIdCard user={viewing} />
+            <div className="detail-grid">
+              <p><strong>Employee ID:</strong> {employeeCodeOf(viewing)}</p>
+              <p><strong>Position:</strong> {viewing.position || viewing.requestedPosition || '—'}</p>
+              <p><strong>Role:</strong> {roleLabel(viewing)}</p>
+              <p><strong>Status:</strong> {STATUS_LABEL[viewing.status] || viewing.status}</p>
+              <p><strong>Phone:</strong> {viewing.mobile || viewing.phone || '—'}</p>
+              <p><strong>Email:</strong> {viewing.email || '—'}</p>
+              <p><strong>Monthly Salary:</strong> {fmtMoney(viewing.monthlySalary)}</p>
+              <p><strong>Shift:</strong> {viewing.shiftStart || '09:00'} – {viewing.shiftEnd || '18:00'}</p>
+              <p><strong>Joining Date:</strong> {viewing.joiningDate ? fmtDate(viewing.joiningDate) : '—'}</p>
+              <p><strong>Address:</strong> {viewing.address || '—'}</p>
+            </div>
+            <div className="actions">
+              {isAdmin && <button className="btn primary" onClick={() => { setEditing({ ...viewing }); setViewing(null); }}>Edit Employee</button>}
+              {isAdmin && viewing.id !== meId && <button className="btn danger" onClick={() => deleteUser(viewing)}>Delete Employee</button>}
+              <button className="btn" onClick={() => setViewing(null)}>Close</button>
             </div>
           </div>
         </div>
@@ -852,6 +973,7 @@ function Employees({ state, patch, isAdmin, meId, setToast }) {
 function Attendance({ state, patch, me, canManage, userName, setToast }) {
   const today = todayStr();
   const [date, setDate] = useState(today);
+  const [viewing, setViewing] = useState(null); // employee whose I-Card/detail is open
   const [search, setSearch] = useState('');
   const [remarks, setRemarks] = useState({});
   const [edits, setEdits] = useState({});
@@ -1820,13 +1942,18 @@ function Profile({ me, setToast }) {
   return (
     <>
       <div className="panel">
+        <h2>My I-Card</h2>
+        <EmployeeIdCard user={me} />
+        <p className="muted">You can log in with your Employee ID ({employeeCodeOf(me)}) and your password.</p>
+      </div>
+      <div className="panel">
         <h2>My Profile</h2>
         <div className="person-cell">
           <Avatar user={me} />
           <div>
             <strong>{me.name}</strong>
             <p className="muted">{roleLine(me)} · <Badge value={me.status} /></p>
-            <p className="muted">{me.email} · {me.mobile || 'No mobile number'}</p>
+            <p className="muted">Employee ID: {employeeCodeOf(me)} · {me.email} · {me.mobile || 'No mobile number'}</p>
             <p className="muted">Shift: {me.shiftStart || '09:00'} – {me.shiftEnd || '18:00'}{me.joiningDate ? ` · Joined: ${fmtDate(me.joiningDate)}` : ''}</p>
           </div>
         </div>
