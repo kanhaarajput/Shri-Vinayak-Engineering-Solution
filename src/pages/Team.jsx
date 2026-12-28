@@ -20,7 +20,7 @@ export default function Team() {
   return (
     <div className="min-h-screen bg-white dark:bg-gray-950 text-gray-900 dark:text-white pt-28 pb-20 overflow-hidden relative">
       <SEO 
-        title="Meet Our Engineering Team | Shri Vinayak Engineering Solutions"
+        title="Our Team | Shri Vinayak Engineering Solutions"
         description="Meet the skilled engineers, operators and technical experts behind Shri Vinayak Engineering Solutions."
         url="https://www.shrivinayakengineeringsolutions.com/team"
       />
@@ -37,7 +37,7 @@ export default function Team() {
           <div className="flex items-center justify-center gap-3 mb-5">
             <div className="h-px w-8 bg-green-500/50 rounded-full" />
             <span className="text-xs font-bold tracking-[0.22em] uppercase text-green-400">
-              Our Leadership & Experts
+              Our Team
             </span>
             <div className="h-px w-8 bg-green-500/50 rounded-full" />
           </div>

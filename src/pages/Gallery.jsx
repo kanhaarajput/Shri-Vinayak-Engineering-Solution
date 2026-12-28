@@ -12,7 +12,7 @@ export default function Gallery() {
   return (
     <div className="flex flex-col min-h-screen bg-white dark:bg-gray-950">
       <SEO 
-        title="Engineering Gallery | CNC Machines & Manufacturing"
+        title="Project Gallery | CNC Machines & Manufacturing"
         description="Explore our manufacturing facility, advanced CNC machines, Wire Cut EDM, Laser Welding, Tool Room and engineering projects."
         url="https://www.shrivinayakengineeringsolutions.com/gallery"
       />

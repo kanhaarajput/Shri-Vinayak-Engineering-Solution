@@ -9,7 +9,7 @@ export default function About() {
   return (
     <div className="min-h-screen bg-white dark:bg-gray-950 text-gray-900 dark:text-white pt-28 pb-20 overflow-hidden relative">
       <SEO 
-        title="About Shri Vinayak Engineering Solutions | Precision Engineering Company"
+        title="Company Profile | Shri Vinayak Engineering Solutions"
         description="Learn about Shri Vinayak Engineering Solutions, our experienced engineering team, advanced machinery, commitment to quality and precision manufacturing excellence."
         url="https://www.shrivinayakengineeringsolutions.com/about"
         schemas={[{
@@ -40,7 +40,7 @@ export default function About() {
           <div className="flex items-center justify-center gap-3 mb-5">
             <div className="h-px w-8 bg-green-500/50 rounded-full" />
             <span className="text-xs font-bold tracking-[0.22em] uppercase text-green-400">
-              Our Leadership
+              Company Profile
             </span>
             <div className="h-px w-8 bg-green-500/50 rounded-full" />
           </div>

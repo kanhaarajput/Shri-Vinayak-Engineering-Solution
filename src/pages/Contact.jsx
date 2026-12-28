@@ -23,7 +23,7 @@ export default function Contact() {
   return (
     <div className="min-h-screen bg-white dark:bg-gray-950 text-gray-900 dark:text-white pt-20">
       <SEO 
-        title="Contact Shri Vinayak Engineering Solutions"
+        title="Contact Us | Shri Vinayak Engineering Solutions"
         description="Contact Shri Vinayak Engineering Solutions for CNC Machining, Wire Cut EDM, Tool Room and Precision Engineering services."
         url="https://www.shrivinayakengineeringsolutions.com/contact"
         schemas={[localBusinessSchema]}

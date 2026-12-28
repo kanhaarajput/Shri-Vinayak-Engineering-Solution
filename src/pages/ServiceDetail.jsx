@@ -93,7 +93,7 @@ export default function ServiceDetail() {
     },{
       "@type": "ListItem",
       "position": 2,
-      "name": "Services",
+      "name": "Our Services",
       "item": "https://www.shrivinayakengineeringsolutions.com/services"
     },{
       "@type": "ListItem",
