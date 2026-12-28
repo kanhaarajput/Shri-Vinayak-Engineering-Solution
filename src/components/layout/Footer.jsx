@@ -21,8 +21,9 @@ const QUICK_LINKS = [
   { name: 'Home', path: '/' },
   { name: 'Our Services', path: '/services' },
   { name: 'Project Gallery', path: '/gallery' },
-  { name: 'About Us', path: '/about' },
+  { name: 'Company Profile', path: '/about' },
   { name: 'Contact Us', path: '/contact' },
+  { name: 'Our Team', path: '/team' },
 ]
 
 const SERVICE_LINKS = [
@@ -52,6 +53,7 @@ export default function Footer() {
         className="absolute top-0 left-1/2 -translate-x-1/2 w-full max-w-4xl h-[400px] bg-green-500/5 rounded-[100%] blur-[120px] pointer-events-none"
       />
 
+      <div className="sv-watermark" aria-hidden="true">SHRI VINAYAK</div>
       <div className="relative z-10 w-full px-4 sm:px-6 lg:px-8 max-w-screen-xl mx-auto">
         
         {/* ── Main Grid ────────────────────────────────────────────── */}

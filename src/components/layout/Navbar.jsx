@@ -11,10 +11,11 @@ import companyLogoFallback from '@assets/logo - Copy.jpeg'
 /* ─── Nav links ─────────────────────────────────────────────────────────── */
 const NAV_LINKS = [
   { label: 'Home',     to: '/' },
-  { label: 'Services', to: '/services' },
-  { label: 'Gallery',  to: '/gallery' },
-  { label: 'About',    to: '/about' },
-  { label: 'Contact',  to: '/contact' },
+  { label: 'Our Services', to: '/services' },
+  { label: 'Project Gallery', to: '/gallery' },
+  { label: 'Our Team', to: '/team' },
+  { label: 'Company Profile', to: '/about' },
+  { label: 'Contact Us', to: '/contact' },
 ]
 
 /* ─── Framer-Motion variants ─────────────────────────────────────────────── */
@@ -182,7 +183,7 @@ export default function Navbar() {
         className={cn(
           'fixed top-0 left-0 right-0 z-50 transition-all duration-500',
           isScrolledStyle
-            ? 'bg-white/95 dark:bg-gray-950/95 backdrop-blur-xl border-b border-white/[0.06] shadow-2xl shadow-black/40'
+            ? 'sv-nav-glass shadow-2xl shadow-black/40'
             : 'bg-transparent'
         )}
       >
@@ -204,7 +205,7 @@ export default function Navbar() {
               <Link
                 to="/employee"
                 id="employee-login-btn"
-                className="hidden md:inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold text-white bg-gradient-to-r from-green-500 to-emerald-600 shadow-lg shadow-green-500/30 hover:shadow-green-500/50 hover:-translate-y-0.5 transition-all duration-300"
+                className="hidden md:inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold text-white bg-gradient-to-r from-green-500 to-emerald-600 shadow-lg shadow-green-500/30 sv-login-glow transition-all duration-300"
               >
                 <HiLogin size={16} />
                 Login
