@@ -12,6 +12,9 @@ const Team = lazy(() => import('@pages/Team'))
 const Contact = lazy(() => import('@pages/Contact'))
 const NotFound = lazy(() => import('@pages/NotFound'))
 
+// Employee Software (login ke baad wala hissa, /employee par)
+const EmployeeApp = lazy(() => import('./employee/EmployeeApp'))
+
 // Admin Pages
 const AdminLayout = lazy(() => import('./admin/layouts/AdminLayout'))
 const AdminLogin = lazy(() => import('./admin/pages/AdminLogin'))
@@ -39,6 +42,12 @@ const router = createBrowserRouter([
       { path: 'team',       element: <Team /> },
       { path: 'contact',    element: <Contact /> },
     ],
+  },
+  {
+    // Employee software — full screen, company navbar/footer ke bina.
+    // Website (/) pehle khulti hai, header ke Login button se yahan aate hain.
+    path: '/employee',
+    element: <EmployeeApp />,
   },
   {
     path: '/admin/login',
