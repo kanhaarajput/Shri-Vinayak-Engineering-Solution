@@ -53,6 +53,45 @@ async function upsertDoc(Model, stored) {
   await Model.updateOne({ _id: stored._id }, { $set: stored }, { upsert: true });
 }
 
+/* ---------------- Employee ID (SV001, SV002, ...) ---------------- */
+const formatEmployeeCode = (n) => `SV${String(n).padStart(3, '0')}`;
+const employeeCodeNumber = (code) => {
+  const m = /^SV(\d+)$/i.exec(String(code || '').trim());
+  return m ? Number(m[1]) : 0;
+};
+const normalizeEmployeeCode = (code) => {
+  const n = employeeCodeNumber(code);
+  return n > 0 ? formatEmployeeCode(n) : '';
+};
+
+async function nextEmployeeCode() {
+  const users = await EmployeeUser.find({}).select('employeeCode').lean();
+  const max = users.reduce((m, u) => Math.max(m, employeeCodeNumber(u.employeeCode)), 0);
+  return formatEmployeeCode(max + 1);
+}
+
+// Assign codes to legacy users who do not have one yet (oldest first),
+// and repair duplicates. Persists changes and mutates the given array.
+async function ensureEmployeeCodes(users) {
+  const list = [...users].sort((a, b) =>
+    String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  const used = new Set();
+  let max = 0;
+  for (const u of list) {
+    const code = normalizeEmployeeCode(u.employeeCode);
+    if (code && !used.has(code)) { used.add(code); max = Math.max(max, employeeCodeNumber(code)); u.employeeCode = code; }
+    else u.employeeCode = '';
+  }
+  for (const u of list) {
+    if (!u.employeeCode) {
+      max += 1;
+      u.employeeCode = formatEmployeeCode(max);
+      await EmployeeUser.updateOne({ _id: u._id }, { $set: { employeeCode: u.employeeCode } });
+    }
+  }
+  return users;
+}
+
 /* ---------------- auth middleware ---------------- */
 // Loads the FRESH user from DB — role/status always come from DB, not the token.
 async function requireAuth(req, res, next) {
@@ -103,7 +142,7 @@ router.post('/auth/register', async (req, res, next) => {
     const becomesAdmin = !adminExists && (!adminEmail || cleanEmail === adminEmail);
 
     // Extra profile fields allowed, but never privilege fields from the client.
-    const { role, status, position, monthlySalary, salary, id, _id, passwordHash, tokenVersion, ...safeExtra } = extra;
+    const { role, status, position, monthlySalary, salary, id, _id, passwordHash, tokenVersion, employeeCode, ...safeExtra } = extra;
 
     const user = {
       _id: newId('u'),
@@ -112,6 +151,7 @@ router.post('/auth/register', async (req, res, next) => {
       email: cleanEmail,
       mobile: phone || safeExtra.mobile || '',
       photoUrl: photo || safeExtra.photoUrl || '',
+      employeeCode: await nextEmployeeCode(),
       role: becomesAdmin ? 'admin' : 'employee',
       status: becomesAdmin ? 'active' : 'pending',
       position: becomesAdmin ? 'Owner/Admin' : '',
@@ -133,20 +173,29 @@ router.post('/auth/register', async (req, res, next) => {
 
 router.post('/auth/login', async (req, res, next) => {
   try {
-    const { email, password } = req.body || {};
-    if (!email || !password) return res.status(400).json({ error: 'Email and password are required' });
-    const cleanEmail = String(email).trim().toLowerCase();
-    const user = await EmployeeUser.findOne({ email: cleanEmail }).lean();
-    if (!user) return res.status(401).json({ error: 'Incorrect email or password' });
+    const { identifier, email, password } = req.body || {};
+    const loginId = String(identifier || email || '').trim();
+    if (!loginId || !password) return res.status(400).json({ error: 'Employee ID / email and password are required' });
+    const cleanEmail = loginId.toLowerCase();
+    const cleanCode = normalizeEmployeeCode(loginId);
+    let user = null;
+    if (cleanCode) {
+      // Legacy users may not have a code yet — assign before matching.
+      await ensureEmployeeCodes(await EmployeeUser.find({}).lean());
+      user = await EmployeeUser.findOne({ employeeCode: cleanCode }).lean();
+    } else {
+      user = await EmployeeUser.findOne({ email: cleanEmail }).lean();
+    }
+    if (!user) return res.status(401).json({ error: 'Incorrect Employee ID / email or password' });
     if (!user.passwordHash) {
       // Imported from Firebase without a password — must set one via register/reset flow.
       return res.status(401).json({ error: 'password-not-set' });
     }
     if (!verifyPassword(password, user.passwordHash)) {
-      return res.status(401).json({ error: 'Incorrect email or password' });
+      return res.status(401).json({ error: 'Incorrect Employee ID / email or password' });
     }
     const clientUser = toClient(user);
-    const token = signToken({ uid: clientUser.id, email: cleanEmail, role: clientUser.role, tv: user.tokenVersion || 0 });
+    const token = signToken({ uid: clientUser.id, email: user.email, role: clientUser.role, tv: user.tokenVersion || 0 });
     return res.json({ token, user: clientUser });
   } catch (err) {
     next(err);
@@ -249,6 +298,10 @@ router.get('/state', requireAuth, async (req, res, next) => {
         EmployeeSettings.findById('company').lean(),
       ]);
 
+    await ensureEmployeeCodes(users);
+    const meFresh = users.find((u) => String(u._id) === me.id);
+    if (meFresh) me.employeeCode = meFresh.employeeCode;
+
     const settings = settingsDoc ? toClient(settingsDoc) : {};
     delete settings.id;
 
@@ -292,7 +345,25 @@ async function authorizeUpsert(me, collection, doc) {
   if (!stored._id) return { reason: 'missing-id' };
   const existing = await COLLECTIONS[collection].findById(stored._id).lean();
 
-  if (isAdmin(me)) return { stored, existing };
+  if (isAdmin(me)) {
+    if (collection === 'users') {
+      const wanted = normalizeEmployeeCode(stored.employeeCode);
+      if (stored.employeeCode && !wanted) return { reason: 'Employee ID must be in SV001 format' };
+      if (wanted) {
+        const duplicate = await EmployeeUser.findOne({ employeeCode: wanted }).lean();
+        if (duplicate && String(duplicate._id) !== stored._id) {
+          return { reason: `Employee ID ${wanted} is already used by another employee` };
+        }
+        stored.employeeCode = wanted;
+      } else if (existing && existing.employeeCode) {
+        stored.employeeCode = existing.employeeCode;
+      } else {
+        stored.employeeCode = await nextEmployeeCode();
+      }
+      if (stored.email) stored.email = String(stored.email).trim().toLowerCase();
+    }
+    return { stored, existing };
+  }
 
   const active = me.status === 'active';
 
@@ -304,6 +375,11 @@ async function authorizeUpsert(me, collection, doc) {
         delete stored.monthlySalary; delete stored.salary;
       }
       if (stored.role === 'admin') delete stored.role; // cannot promote to admin
+      // Manager cannot change an Employee ID; new manual users get one assigned.
+      if (existing && existing.employeeCode) stored.employeeCode = existing.employeeCode;
+      else if (!existing) stored.employeeCode = await nextEmployeeCode();
+      else delete stored.employeeCode;
+      if (stored.email) stored.email = String(stored.email).trim().toLowerCase();
     }
     return { stored, existing };
   }
@@ -417,6 +493,27 @@ router.post('/sync', requireAuth, async (req, res, next) => {
           rejected.push({ collection, id, reason: 'delete not allowed' });
           continue;
         }
+        if (collection === 'users') {
+          if (String(id) === me.id) {
+            rejected.push({ collection, id, reason: 'You cannot delete your own account' });
+            continue;
+          }
+          const target = await EmployeeUser.findById(String(id)).lean();
+          if (target && target.role === 'admin') {
+            const adminCount = await EmployeeUser.countDocuments({ role: 'admin', status: 'active' });
+            if (adminCount <= 1) {
+              rejected.push({ collection, id, reason: 'You cannot delete the last admin' });
+              continue;
+            }
+          }
+          // Cascade: remove the employee's own records with the account.
+          await Promise.all([
+            COLLECTIONS.attendance.deleteMany({ uid: String(id) }),
+            COLLECTIONS.leaves.deleteMany({ uid: String(id) }),
+            COLLECTIONS.salaries.deleteMany({ uid: String(id) }),
+            EmployeeLocationPing.deleteMany({ uid: String(id) }),
+          ]);
+        }
         await COLLECTIONS[collection].deleteOne({ _id: String(id) });
       }
     }
@@ -461,6 +558,15 @@ router.post('/import', requireAuth, async (req, res, next) => {
           }
           stored.tokenVersion = existing ? (existing.tokenVersion || 0) : 0;
           if (stored.email) stored.email = String(stored.email).trim().toLowerCase();
+          const wantedCode = normalizeEmployeeCode(stored.employeeCode);
+          if (wantedCode) {
+            const duplicate = await EmployeeUser.findOne({ employeeCode: wantedCode }).lean();
+            stored.employeeCode = (!duplicate || String(duplicate._id) === stored._id) ? wantedCode : '';
+          } else if (existing && existing.employeeCode) {
+            stored.employeeCode = existing.employeeCode;
+          } else {
+            stored.employeeCode = '';
+          }
         }
         await upsertDoc(COLLECTIONS[collection], stored);
         counts[collection] += 1;
@@ -472,6 +578,9 @@ router.post('/import', requireAuth, async (req, res, next) => {
       await upsertDoc(EmployeeSettings, { _id: 'company', ...clean });
       counts.settings = 1;
     }
+
+    // Every imported/manual user must have a unique Employee ID.
+    await ensureEmployeeCodes(await EmployeeUser.find({}).lean());
 
     return res.json({
       ok: true,
