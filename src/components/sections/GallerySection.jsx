@@ -74,13 +74,13 @@ export default function GallerySection() {
           <div className="flex items-center justify-center gap-3 mb-5">
             <div className="h-px w-8 bg-green-500/50 rounded-full" />
             <span className="text-xs font-bold tracking-[0.22em] uppercase text-green-400">
-              Our Facility
+              Project Gallery
             </span>
             <div className="h-px w-8 bg-green-500/50 rounded-full" />
           </div>
 
           <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black tracking-tight text-gray-900 dark:text-white mb-4">
-            Industrial{' '}
+            Project{' '}
             <span
               style={{
                 backgroundImage: 'linear-gradient(90deg, #4ade80, #10b981)',

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { CountUp } from '@components/effects/Effects';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Swiper, SwiperSlide } from 'swiper/react';
 import { Autoplay } from 'swiper/modules';
@@ -7,8 +8,15 @@ import 'swiper/css';
 import { MACHINE_DATA } from '../../data/machineData';
 
 /* ─── Hero Component ─────────────────────────────────────────────────────── */
+const CYCLE_WORDS = ['Laser Welding', 'VMC Machining', 'Wire Cut EDM', 'Die & Mould'];
+
 export default function Hero() {
   const [activeIndex, setActiveIndex] = useState(0);
+  const [wordIndex, setWordIndex] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setWordIndex((w) => (w + 1) % CYCLE_WORDS.length), 2400);
+    return () => clearInterval(t);
+  }, []);
 
   const STATS = [
     { value: '500+', label: 'Projects' },
@@ -56,16 +64,37 @@ export default function Hero() {
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.8, ease: [0.25, 0.46, 0.45, 0.94] }}
         >
-          <p className="text-xs font-bold tracking-[0.25em] uppercase text-green-500 mb-1">Welcome to</p>
+          <span className="sv-pill mb-4"><span className="sv-pill-dot" />Precision Engineering | IMT Manesar</span>
+          <p className="text-xs font-bold tracking-[0.25em] uppercase text-green-500 mb-1 mt-4">Welcome to</p>
           <h1 className="text-4xl sm:text-5xl font-black text-white leading-tight drop-shadow-xl">
             Shri Vinayak
           </h1>
-          <h1 className="text-4xl sm:text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-green-400 to-emerald-500 leading-tight">
+          <h1 className="text-4xl sm:text-5xl font-black sv-gradient-text leading-tight">
             Engineering Solutions
           </h1>
           <div className="w-12 h-1 rounded-full bg-green-500 mt-3" />
+          <p className="mt-4 text-base sm:text-lg font-semibold text-white/90">
+            Experts in{' '}
+            <AnimatePresence mode="wait">
+              <motion.span key={wordIndex} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -14 }} transition={{ duration: 0.35 }} className="sv-cycle sv-gradient-text font-black">
+                {CYCLE_WORDS[wordIndex]}
+              </motion.span>
+            </AnimatePresence>
+          </p>
+          <div className="mt-6 flex gap-6 sm:gap-8">
+            {STATS.map((st) => (
+              <div key={st.label} className="rounded-2xl px-4 py-3 bg-black/35 border border-green-400/25 backdrop-blur-md">
+                <p className="text-2xl font-black sv-gradient-text"><CountUp value={st.value} /></p>
+                <p className="text-[11px] font-semibold tracking-wider uppercase text-white/75">{st.label}</p>
+              </div>
+            ))}
+          </div>
         </motion.div>
       </div>
+
+      <span className="sv-chip hidden lg:block" style={{ top: '24%', right: '8%' }}>Laser Welding</span>
+      <span className="sv-chip hidden lg:block" style={{ top: '38%', right: '16%', animationDelay: '1.2s' }}>Wire Cut EDM</span>
+      <span className="sv-chip hidden lg:block" style={{ top: '52%', right: '6%', animationDelay: '2.1s' }}>VMC Machining</span>
 
       {/* ─── Machine Info Overlay — Bottom Right ──────────────────────── */}
       <div className="relative z-10 flex-1 flex items-end justify-end pb-8">

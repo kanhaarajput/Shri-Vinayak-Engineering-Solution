@@ -51,7 +51,7 @@ export default function GalleryHero() {
                 backgroundClip: 'text',
               }}
             >
-              Work Gallery
+              Project Gallery
             </span>
           </motion.h1>
 

@@ -144,7 +144,7 @@ export default function ContactSection() {
           <div className="flex items-center justify-center gap-3 mb-5">
             <div className="h-px w-8 bg-green-500/50 rounded-full" />
             <span className="text-xs font-bold tracking-[0.22em] uppercase text-green-400">
-              Get in Touch
+              Contact Us
             </span>
             <div className="h-px w-8 bg-green-500/50 rounded-full" />
           </div>
