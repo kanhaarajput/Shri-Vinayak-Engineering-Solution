@@ -35,6 +35,20 @@ function toStored(doc) {
 
 const ownerOf = (doc) => doc && (doc.uid || doc.userId || doc.employeeId || doc.assignedTo || '');
 
+function haversineMeters(a, b) {
+  if (!a || !b) return null;
+  const lat1 = Number(a.lat); const lng1 = Number(a.lng);
+  const lat2 = Number(b.lat); const lng2 = Number(b.lng);
+  if (![lat1, lng1, lat2, lng2].every(Number.isFinite)) return null;
+  const R = 6371000;
+  const toRad = (x) => (x * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const h = Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return Math.round(2 * R * Math.asin(Math.sqrt(h)));
+}
+
 async function upsertDoc(Model, stored) {
   await Model.updateOne({ _id: stored._id }, { $set: stored }, { upsert: true });
 }
@@ -260,7 +274,9 @@ router.get('/state', requireAuth, async (req, res, next) => {
 const EMPLOYEE_PROFILE_FIELDS = ['name', 'phone', 'mobile', 'photo', 'photoUrl', 'address', 'bankUpi', 'emergencyContact'];
 const EMPLOYEE_ATTENDANCE_FIELDS = [
   'uid', 'date', 'checkInAt', 'checkOutAt', 'checkInLocation', 'checkOutLocation',
-  'lastLocation', 'selfieUrl', 'lateMinutes', 'overtimeHours', 'pingCount',
+  'lastLocation', 'lateMinutes', 'overtimeHours', 'pingCount',
+  'checkInDistanceMeters', 'insideWorkshop',
+  'checkOutDistanceMeters', 'checkOutOutsideWorkshop', 'updatedAt',
 ];
 const EMPLOYEE_LEAVE_FIELDS = ['uid', 'fromDate', 'toDate', 'type', 'reason'];
 
@@ -309,7 +325,10 @@ async function authorizeUpsert(me, collection, doc) {
     if (!existing) {
       clean.status = 'pending';
       clean.approvedBy = '';
+      clean.approvedByName = '';
       clean.approvedAt = null;
+      clean.adminRemark = '';
+      clean.updatedAt = clean.updatedAt || new Date().toISOString();
     }
     return { stored: clean, existing };
   }
@@ -341,6 +360,25 @@ router.post('/sync', requireAuth, async (req, res, next) => {
         if (reason) {
           rejected.push({ collection, id: doc && doc.id, reason });
           continue;
+        }
+        // Fixed workshop location rule: a non-admin creating a NEW attendance
+        // record must check in within the allowed radius (default 100 m).
+        // Admin-created records bypass this check. If no workshop coordinates
+        // are saved yet, validation is skipped.
+        if (collection === 'attendance' && !existing && !isAdmin(me)) {
+          const settingsDoc = await EmployeeSettings.findById('company').lean();
+          const workshopLat = Number(settingsDoc && settingsDoc.workshopLat);
+          const workshopLng = Number(settingsDoc && settingsDoc.workshopLng);
+          if (Number.isFinite(workshopLat) && Number.isFinite(workshopLng)) {
+            const radius = Number(settingsDoc.allowedRadiusMeters) || 100;
+            const distance = haversineMeters(stored.checkInLocation, { lat: workshopLat, lng: workshopLng });
+            if (distance === null || distance > radius) {
+              rejected.push({ collection, id: doc && doc.id, reason: 'outside-workshop-radius' });
+              continue;
+            }
+            stored.checkInDistanceMeters = distance;
+            stored.insideWorkshop = true;
+          }
         }
         await upsertDoc(COLLECTIONS[collection], stored);
 
