@@ -71,11 +71,11 @@ router.post('/auth/register', async (req, res, next) => {
   try {
     const { name, email, password, phone, photo, ...extra } = req.body || {};
     if (!name || !email || !password) {
-      return res.status(400).json({ error: 'name, email aur password zaroori hai' });
+      return res.status(400).json({ error: 'Name, email, and password are required' });
     }
     const cleanEmail = String(email).trim().toLowerCase();
     const existing = await EmployeeUser.findOne({ email: cleanEmail }).lean();
-    if (existing) return res.status(409).json({ error: 'Ye email pehle se registered hai' });
+    if (existing) return res.status(409).json({ error: 'This email is already registered' });
 
     // First admin bootstrap: no admin yet AND (email matches EMPLOYEE_ADMIN_EMAIL,
     // or that env is unset -> first registered user becomes admin).
@@ -114,16 +114,16 @@ router.post('/auth/register', async (req, res, next) => {
 router.post('/auth/login', async (req, res, next) => {
   try {
     const { email, password } = req.body || {};
-    if (!email || !password) return res.status(400).json({ error: 'email aur password zaroori hai' });
+    if (!email || !password) return res.status(400).json({ error: 'Email and password are required' });
     const cleanEmail = String(email).trim().toLowerCase();
     const user = await EmployeeUser.findOne({ email: cleanEmail }).lean();
-    if (!user) return res.status(401).json({ error: 'Email ya password galat hai' });
+    if (!user) return res.status(401).json({ error: 'Incorrect email or password' });
     if (!user.passwordHash) {
       // Imported from Firebase without a password — must set one via register/reset flow.
       return res.status(401).json({ error: 'password-not-set' });
     }
     if (!verifyPassword(password, user.passwordHash)) {
-      return res.status(401).json({ error: 'Email ya password galat hai' });
+      return res.status(401).json({ error: 'Incorrect email or password' });
     }
     const clientUser = toClient(user);
     const token = signToken({ uid: clientUser.id, email: cleanEmail, role: clientUser.role });
@@ -368,7 +368,7 @@ router.post('/upload-photo', requireAuth, async (req, res, next) => {
   try {
     const { dataUrl, folder } = req.body || {};
     if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
-      return res.status(400).json({ error: 'dataUrl (image) zaroori hai' });
+      return res.status(400).json({ error: 'dataUrl (image) is required' });
     }
     const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
     const apiKey = process.env.CLOUDINARY_API_KEY;
