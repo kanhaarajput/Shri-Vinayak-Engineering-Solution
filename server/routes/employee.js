@@ -23,13 +23,13 @@ const newId = (prefix) => `${prefix}_${crypto.randomBytes(8).toString('hex')}`;
 function toClient(doc) {
   if (!doc) return null;
   const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
-  const { _id, password, passwordHash, __v, ...rest } = obj;
+  const { _id, password, passwordHash, tokenVersion, __v, ...rest } = obj;
   return { id: String(_id), ...rest };
 }
 
 // Incoming frontend doc -> stored doc. Never accept password/passwordHash via sync/import.
 function toStored(doc) {
-  const { id, _id, password, passwordHash, __v, ...rest } = doc || {};
+  const { id, _id, password, passwordHash, tokenVersion, __v, ...rest } = doc || {};
   return { _id: String(id || _id || ''), ...rest };
 }
 
@@ -49,6 +49,11 @@ async function requireAuth(req, res, next) {
     if (!payload || !payload.uid) return res.status(401).json({ error: 'unauthorized' });
     const user = await EmployeeUser.findById(payload.uid).lean();
     if (!user) return res.status(401).json({ error: 'unauthorized' });
+    // Disconnect / password change bumps tokenVersion; older tokens die here.
+    // Tokens issued before this feature have no tv and count as version 0.
+    if ((payload.tv || 0) !== (user.tokenVersion || 0)) {
+      return res.status(401).json({ error: 'Session disconnected. Please login again.' });
+    }
     req.me = toClient(user);
     req.meRaw = user;
     next();
@@ -84,7 +89,7 @@ router.post('/auth/register', async (req, res, next) => {
     const becomesAdmin = !adminExists && (!adminEmail || cleanEmail === adminEmail);
 
     // Extra profile fields allowed, but never privilege fields from the client.
-    const { role, status, position, monthlySalary, salary, id, _id, passwordHash, ...safeExtra } = extra;
+    const { role, status, position, monthlySalary, salary, id, _id, passwordHash, tokenVersion, ...safeExtra } = extra;
 
     const user = {
       _id: newId('u'),
@@ -100,11 +105,12 @@ router.post('/auth/register', async (req, res, next) => {
       shiftStart: safeExtra.shiftStart || '09:00',
       shiftEnd: safeExtra.shiftEnd || '18:00',
       passwordHash: hashPassword(password),
+      tokenVersion: 0,
       createdAt: new Date().toISOString(),
     };
     await EmployeeUser.create(user);
     const clientUser = toClient(user);
-    const token = signToken({ uid: clientUser.id, email: cleanEmail, role: clientUser.role });
+    const token = signToken({ uid: clientUser.id, email: cleanEmail, role: clientUser.role, tv: 0 });
     return res.status(201).json({ token, user: clientUser });
   } catch (err) {
     next(err);
@@ -126,8 +132,85 @@ router.post('/auth/login', async (req, res, next) => {
       return res.status(401).json({ error: 'Incorrect email or password' });
     }
     const clientUser = toClient(user);
-    const token = signToken({ uid: clientUser.id, email: cleanEmail, role: clientUser.role });
+    const token = signToken({ uid: clientUser.id, email: cleanEmail, role: clientUser.role, tv: user.tokenVersion || 0 });
     return res.json({ token, user: clientUser });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/* ---------------- change password / reset / disconnect ---------------- */
+
+// Bump tokenVersion (kills every existing token for that user) and
+// optionally set other fields in the same update. Returns the new version.
+async function bumpTokenVersion(uid, extraSet = {}) {
+  await EmployeeUser.updateOne(
+    { _id: String(uid) },
+    { $inc: { tokenVersion: 1 }, ...(Object.keys(extraSet).length ? { $set: extraSet } : {}) },
+  );
+  const fresh = await EmployeeUser.findById(String(uid)).lean();
+  return fresh ? (fresh.tokenVersion || 0) : 0;
+}
+
+const validNewPassword = (pw) => typeof pw === 'string' && pw.length >= 6;
+
+// Any logged-in user changes their own password. Other sessions are
+// disconnected; this device gets a fresh token and stays logged in.
+router.post('/auth/change-password', requireAuth, async (req, res, next) => {
+  try {
+    const { currentPassword, newPassword } = req.body || {};
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({ error: 'Current password and new password are required' });
+    }
+    if (!validNewPassword(newPassword)) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters' });
+    }
+    const user = req.meRaw;
+    if (!user.passwordHash) {
+      return res.status(400).json({ error: 'Password is not set for this account. Please ask the admin to reset it.' });
+    }
+    if (!verifyPassword(currentPassword, user.passwordHash)) {
+      return res.status(401).json({ error: 'Current password is incorrect' });
+    }
+    const tv = await bumpTokenVersion(user._id, { passwordHash: hashPassword(newPassword) });
+    const token = signToken({ uid: req.me.id, email: req.me.email, role: req.me.role, tv });
+    return res.json({ ok: true, token });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Admin sets a new password for any user (including self; UI uses
+// change-password for self). The user is disconnected everywhere.
+router.post('/admin/reset-password', requireAuth, async (req, res, next) => {
+  try {
+    if (!isAdmin(req.me)) return res.status(403).json({ error: 'Admin only' });
+    const { uid, newPassword } = req.body || {};
+    if (!uid || !newPassword) {
+      return res.status(400).json({ error: 'User and new password are required' });
+    }
+    if (!validNewPassword(newPassword)) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters' });
+    }
+    const target = await EmployeeUser.findById(String(uid)).lean();
+    if (!target) return res.status(404).json({ error: 'User not found' });
+    await bumpTokenVersion(target._id, { passwordHash: hashPassword(newPassword) });
+    return res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Admin disconnects a user: their token stops working on the next request.
+router.post('/admin/disconnect', requireAuth, async (req, res, next) => {
+  try {
+    if (!isAdmin(req.me)) return res.status(403).json({ error: 'Admin only' });
+    const { uid } = req.body || {};
+    if (!uid) return res.status(400).json({ error: 'User is required' });
+    const target = await EmployeeUser.findById(String(uid)).lean();
+    if (!target) return res.status(404).json({ error: 'User not found' });
+    await bumpTokenVersion(target._id);
+    return res.json({ ok: true });
   } catch (err) {
     next(err);
   }
@@ -338,6 +421,7 @@ router.post('/import', requireAuth, async (req, res, next) => {
             stored.passwordHash = null; // must use register/reset flow to set password
             usersWithoutPassword += 1;
           }
+          stored.tokenVersion = existing ? (existing.tokenVersion || 0) : 0;
           if (stored.email) stored.email = String(stored.email).trim().toLowerCase();
         }
         await upsertDoc(COLLECTIONS[collection], stored);
