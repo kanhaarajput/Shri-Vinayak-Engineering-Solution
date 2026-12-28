@@ -1,0 +1,409 @@
+// Employee software API on MongoDB (mounted at /api/employee).
+// All data lives in NEW employee_* collections; existing website data untouched.
+// Photos go to Cloudinary via env vars only (see /upload-photo).
+const express = require('express');
+const crypto = require('crypto');
+const router = express.Router();
+
+const {
+  EmployeeUser,
+  EmployeeSettings,
+  EmployeeLocationPing,
+  COLLECTIONS,
+} = require('../models/EmployeeModels');
+const { hashPassword, verifyPassword, signToken, verifyToken } = require('../utils/employeeAuth');
+
+const COLLECTION_NAMES = Object.keys(COLLECTIONS);
+
+/* ---------------- helpers ---------------- */
+
+const newId = (prefix) => `${prefix}_${crypto.randomBytes(8).toString('hex')}`;
+
+// Mongo doc -> frontend doc: _id becomes id, password material never leaves server.
+function toClient(doc) {
+  if (!doc) return null;
+  const obj = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc };
+  const { _id, password, passwordHash, __v, ...rest } = obj;
+  return { id: String(_id), ...rest };
+}
+
+// Incoming frontend doc -> stored doc. Never accept password/passwordHash via sync/import.
+function toStored(doc) {
+  const { id, _id, password, passwordHash, __v, ...rest } = doc || {};
+  return { _id: String(id || _id || ''), ...rest };
+}
+
+const ownerOf = (doc) => doc && (doc.uid || doc.userId || doc.employeeId || doc.assignedTo || '');
+
+async function upsertDoc(Model, stored) {
+  await Model.updateOne({ _id: stored._id }, { $set: stored }, { upsert: true });
+}
+
+/* ---------------- auth middleware ---------------- */
+// Loads the FRESH user from DB — role/status always come from DB, not the token.
+async function requireAuth(req, res, next) {
+  try {
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+    const payload = verifyToken(token);
+    if (!payload || !payload.uid) return res.status(401).json({ error: 'unauthorized' });
+    const user = await EmployeeUser.findById(payload.uid).lean();
+    if (!user) return res.status(401).json({ error: 'unauthorized' });
+    req.me = toClient(user);
+    req.meRaw = user;
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
+
+const isAdmin = (me) => me.role === 'admin' && me.status === 'active';
+const isManager = (me) => me.role === 'manager' && me.status === 'active';
+const isStaff = (me) => isAdmin(me) || isManager(me); // admin or manager, active
+
+/* ---------------- health ---------------- */
+
+router.get('/health', (req, res) => res.json({ ok: true, service: 'employee' }));
+
+/* ---------------- register / login ---------------- */
+
+router.post('/auth/register', async (req, res, next) => {
+  try {
+    const { name, email, password, phone, photo, ...extra } = req.body || {};
+    if (!name || !email || !password) {
+      return res.status(400).json({ error: 'name, email aur password zaroori hai' });
+    }
+    const cleanEmail = String(email).trim().toLowerCase();
+    const existing = await EmployeeUser.findOne({ email: cleanEmail }).lean();
+    if (existing) return res.status(409).json({ error: 'Ye email pehle se registered hai' });
+
+    // First admin bootstrap: no admin yet AND (email matches EMPLOYEE_ADMIN_EMAIL,
+    // or that env is unset -> first registered user becomes admin).
+    const adminExists = await EmployeeUser.exists({ role: 'admin' });
+    const adminEmail = (process.env.EMPLOYEE_ADMIN_EMAIL || '').trim().toLowerCase();
+    const becomesAdmin = !adminExists && (!adminEmail || cleanEmail === adminEmail);
+
+    // Extra profile fields allowed, but never privilege fields from the client.
+    const { role, status, position, monthlySalary, salary, id, _id, passwordHash, ...safeExtra } = extra;
+
+    const user = {
+      _id: newId('u'),
+      ...safeExtra,
+      name: String(name),
+      email: cleanEmail,
+      mobile: phone || safeExtra.mobile || '',
+      photoUrl: photo || safeExtra.photoUrl || '',
+      role: becomesAdmin ? 'admin' : 'employee',
+      status: becomesAdmin ? 'active' : 'pending',
+      position: becomesAdmin ? 'Owner/Admin' : '',
+      monthlySalary: 0,
+      shiftStart: safeExtra.shiftStart || '09:00',
+      shiftEnd: safeExtra.shiftEnd || '18:00',
+      passwordHash: hashPassword(password),
+      createdAt: new Date().toISOString(),
+    };
+    await EmployeeUser.create(user);
+    const clientUser = toClient(user);
+    const token = signToken({ uid: clientUser.id, email: cleanEmail, role: clientUser.role });
+    return res.status(201).json({ token, user: clientUser });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/auth/login', async (req, res, next) => {
+  try {
+    const { email, password } = req.body || {};
+    if (!email || !password) return res.status(400).json({ error: 'email aur password zaroori hai' });
+    const cleanEmail = String(email).trim().toLowerCase();
+    const user = await EmployeeUser.findOne({ email: cleanEmail }).lean();
+    if (!user) return res.status(401).json({ error: 'Email ya password galat hai' });
+    if (!user.passwordHash) {
+      // Imported from Firebase without a password — must set one via register/reset flow.
+      return res.status(401).json({ error: 'password-not-set' });
+    }
+    if (!verifyPassword(password, user.passwordHash)) {
+      return res.status(401).json({ error: 'Email ya password galat hai' });
+    }
+    const clientUser = toClient(user);
+    const token = signToken({ uid: clientUser.id, email: cleanEmail, role: clientUser.role });
+    return res.json({ token, user: clientUser });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/* ---------------- state (role-filtered) ---------------- */
+
+router.get('/state', requireAuth, async (req, res, next) => {
+  try {
+    const me = req.me;
+    const staff = isStaff(me);
+
+    const [users, attendance, leaves, salaries, payments, jobs, notices, settingsDoc] =
+      await Promise.all([
+        COLLECTIONS.users.find({}).lean(),
+        COLLECTIONS.attendance.find(staff ? {} : { uid: me.id }).lean(),
+        COLLECTIONS.leaves.find(staff ? {} : { uid: me.id }).lean(),
+        COLLECTIONS.salaries.find(staff ? {} : { uid: me.id }).lean(),
+        staff ? COLLECTIONS.payments.find({}).lean() : Promise.resolve([]),
+        COLLECTIONS.jobs.find(staff ? {} : { assignedTo: me.id }).lean(),
+        COLLECTIONS.notices.find({}).lean(),
+        EmployeeSettings.findById('company').lean(),
+      ]);
+
+    const settings = settingsDoc ? toClient(settingsDoc) : {};
+    delete settings.id;
+
+    return res.json({
+      me,
+      // Staff see everyone; an employee sees only their own user doc.
+      users: (staff ? users : users.filter((u) => String(u._id) === me.id)).map(toClient),
+      attendance: attendance.map(toClient),
+      leaves: leaves.map(toClient),
+      salaries: salaries.map(toClient),
+      payments: payments.map(toClient), // [] for employees
+      jobs: jobs.map(toClient),
+      notices: notices.map(toClient),
+      settings,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/* ---------------- sync (authorized upserts/deletes) ---------------- */
+
+const EMPLOYEE_PROFILE_FIELDS = ['name', 'phone', 'mobile', 'photo', 'photoUrl', 'address', 'bankUpi', 'emergencyContact'];
+const EMPLOYEE_ATTENDANCE_FIELDS = [
+  'uid', 'date', 'checkInAt', 'checkOutAt', 'checkInLocation', 'checkOutLocation',
+  'lastLocation', 'selfieUrl', 'lateMinutes', 'overtimeHours', 'pingCount',
+];
+const EMPLOYEE_LEAVE_FIELDS = ['uid', 'fromDate', 'toDate', 'type', 'reason'];
+
+function pick(obj, fields) {
+  const out = {};
+  for (const f of fields) if (obj[f] !== undefined) out[f] = obj[f];
+  return out;
+}
+
+// Returns { stored } to upsert, or { reason } to reject.
+async function authorizeUpsert(me, collection, doc) {
+  const stored = toStored(doc);
+  if (!stored._id) return { reason: 'missing-id' };
+  const existing = await COLLECTIONS[collection].findById(stored._id).lean();
+
+  if (isAdmin(me)) return { stored, existing };
+
+  const active = me.status === 'active';
+
+  if (isManager(me)) {
+    if (collection === 'users') {
+      if (existing && existing.role === 'admin') {
+        // Manager cannot change admin's role/status/salary.
+        delete stored.role; delete stored.status;
+        delete stored.monthlySalary; delete stored.salary;
+      }
+      if (stored.role === 'admin') delete stored.role; // cannot promote to admin
+    }
+    return { stored, existing };
+  }
+
+  // Employee (or pending/inactive): very limited writes.
+  if (collection === 'users') {
+    if (stored._id !== me.id) return { reason: 'employees can only edit own profile' };
+    if (!existing) return { reason: 'profile not found' };
+    return { stored: { _id: stored._id, ...pick(stored, EMPLOYEE_PROFILE_FIELDS) }, existing };
+  }
+
+  if (!active) return { reason: 'account pending/inactive' };
+
+  if (collection === 'attendance') {
+    const docOwner = ownerOf(stored) || (existing && ownerOf(existing));
+    if (docOwner !== me.id) return { reason: 'employees can only write own attendance' };
+    const clean = { _id: stored._id, ...pick(stored, EMPLOYEE_ATTENDANCE_FIELDS), uid: me.id };
+    // Employee can never approve own attendance.
+    if (!existing) {
+      clean.status = 'pending';
+      clean.approvedBy = '';
+      clean.approvedAt = null;
+    }
+    return { stored: clean, existing };
+  }
+
+  if (collection === 'leaves') {
+    const docOwner = ownerOf(stored) || (existing && ownerOf(existing));
+    if (docOwner !== me.id) return { reason: 'employees can only write own leaves' };
+    if (existing && existing.status !== 'pending') {
+      return { reason: 'decided leave cannot be edited by employee' };
+    }
+    const clean = { _id: stored._id, ...pick(stored, EMPLOYEE_LEAVE_FIELDS), uid: me.id, status: 'pending' };
+    if (!existing) clean.decidedBy = '';
+    return { stored: clean, existing };
+  }
+
+  return { reason: `employees cannot write ${collection}` };
+}
+
+router.post('/sync', requireAuth, async (req, res, next) => {
+  try {
+    const me = req.me;
+    const { upserts = {}, deletes = {}, settings = null } = req.body || {};
+    const rejected = [];
+
+    for (const collection of COLLECTION_NAMES) {
+      const docs = Array.isArray(upserts[collection]) ? upserts[collection] : [];
+      for (const doc of docs) {
+        const { stored, existing, reason } = await authorizeUpsert(me, collection, doc);
+        if (reason) {
+          rejected.push({ collection, id: doc && doc.id, reason });
+          continue;
+        }
+        await upsertDoc(COLLECTIONS[collection], stored);
+
+        // Live location ping trail when attendance lastLocation changes.
+        if (collection === 'attendance' && stored.lastLocation) {
+          const prev = existing && existing.lastLocation;
+          const changed = !prev ||
+            prev.lat !== stored.lastLocation.lat ||
+            prev.lng !== stored.lastLocation.lng ||
+            prev.at !== stored.lastLocation.at;
+          if (changed) {
+            await EmployeeLocationPing.create({
+              _id: newId('ping'),
+              uid: stored.uid || ownerOf(stored) || me.id,
+              attendanceId: stored._id,
+              lat: stored.lastLocation.lat,
+              lng: stored.lastLocation.lng,
+              accuracy: stored.lastLocation.accuracy ?? null,
+              at: stored.lastLocation.at || new Date().toISOString(),
+              createdAt: new Date().toISOString(),
+            });
+          }
+        }
+      }
+    }
+
+    for (const collection of COLLECTION_NAMES) {
+      const ids = Array.isArray(deletes[collection]) ? deletes[collection] : [];
+      for (const id of ids) {
+        let allowed = isAdmin(me);
+        if (!allowed && collection === 'leaves' && me.status === 'active') {
+          const existing = await COLLECTIONS.leaves.findById(String(id)).lean();
+          allowed = !!existing && ownerOf(existing) === me.id && existing.status === 'pending';
+        }
+        if (!allowed) {
+          rejected.push({ collection, id, reason: 'delete not allowed' });
+          continue;
+        }
+        await COLLECTIONS[collection].deleteOne({ _id: String(id) });
+      }
+    }
+
+    if (settings && typeof settings === 'object') {
+      if (isAdmin(me)) {
+        const { id, _id, password, passwordHash, ...clean } = settings;
+        await upsertDoc(EmployeeSettings, { _id: 'company', ...clean });
+      } else {
+        rejected.push({ collection: 'settings', id: 'company', reason: 'settings admin only' });
+      }
+    }
+
+    return res.json({ ok: true, rejected });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/* ---------------- import (admin only, Firebase migration) ---------------- */
+
+router.post('/import', requireAuth, async (req, res, next) => {
+  try {
+    if (!isAdmin(req.me)) return res.status(403).json({ error: 'admin only' });
+    const { collections = {}, settings = null } = req.body || {};
+    const counts = {};
+    let usersWithoutPassword = 0;
+
+    for (const collection of COLLECTION_NAMES) {
+      const docs = Array.isArray(collections[collection]) ? collections[collection] : [];
+      counts[collection] = 0;
+      for (const doc of docs) {
+        const stored = toStored(doc);
+        if (!stored._id) continue;
+        if (collection === 'users') {
+          const existing = await EmployeeUser.findById(stored._id).lean();
+          if (existing && existing.passwordHash) {
+            stored.passwordHash = existing.passwordHash; // keep already-set password
+          } else {
+            stored.passwordHash = null; // must use register/reset flow to set password
+            usersWithoutPassword += 1;
+          }
+          if (stored.email) stored.email = String(stored.email).trim().toLowerCase();
+        }
+        await upsertDoc(COLLECTIONS[collection], stored);
+        counts[collection] += 1;
+      }
+    }
+
+    if (settings && typeof settings === 'object') {
+      const { id, _id, password, passwordHash, ...clean } = settings;
+      await upsertDoc(EmployeeSettings, { _id: 'company', ...clean });
+      counts.settings = 1;
+    }
+
+    return res.json({
+      ok: true,
+      counts,
+      usersWithoutPassword,
+      note: 'Imported users without passwordHash must set a password via register/reset flow before login.',
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/* ---------------- photo upload (Cloudinary, env vars only) ---------------- */
+
+router.post('/upload-photo', requireAuth, async (req, res, next) => {
+  try {
+    const { dataUrl, folder } = req.body || {};
+    if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
+      return res.status(400).json({ error: 'dataUrl (image) zaroori hai' });
+    }
+    const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
+    const apiKey = process.env.CLOUDINARY_API_KEY;
+    const apiSecret = process.env.CLOUDINARY_API_SECRET;
+    const uploadPreset = process.env.CLOUDINARY_UPLOAD_PRESET;
+    const uploadFolder = folder || 'shri-vinayak-employee';
+
+    if (cloudName && apiKey && apiSecret) {
+      const cloudinary = require('cloudinary').v2;
+      cloudinary.config({ cloud_name: cloudName, api_key: apiKey, api_secret: apiSecret });
+      const result = await cloudinary.uploader.upload(dataUrl, { folder: uploadFolder });
+      return res.json({ url: result.secure_url });
+    }
+
+    if (cloudName && uploadPreset) {
+      const formData = new FormData();
+      formData.append('file', dataUrl);
+      formData.append('upload_preset', uploadPreset);
+      formData.append('folder', uploadFolder);
+      const response = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
+        method: 'POST',
+        body: formData,
+      });
+      if (!response.ok) {
+        return res.status(502).json({ error: 'cloudinary-upload-failed' });
+      }
+      const data = await response.json();
+      return res.json({ url: data.secure_url });
+    }
+
+    // Frontend falls back to storing the compressed data URL directly.
+    return res.status(501).json({ error: 'cloudinary-not-configured' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;
