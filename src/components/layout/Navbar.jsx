@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { NavLink, Link, useLocation } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { HiMenuAlt3, HiX } from 'react-icons/hi'
+import { HiMenuAlt3, HiX, HiLogin } from 'react-icons/hi'
 import { HiMoon, HiSun } from 'react-icons/hi2'
 import { cn } from '@lib/utils'
 import { useTheme } from '../../context/ThemeContext'
@@ -199,8 +199,16 @@ export default function Navbar() {
               ))}
             </nav>
 
-            {/* ── Dark Mode Toggle + Hamburger ─────────────────── */}
+            {/* ── Employee Login + Dark Mode Toggle + Hamburger ── */}
             <div className="flex items-center gap-4">
+              <Link
+                to="/employee"
+                id="employee-login-btn"
+                className="hidden md:inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold text-white bg-gradient-to-r from-green-500 to-emerald-600 shadow-lg shadow-green-500/30 hover:shadow-green-500/50 hover:-translate-y-0.5 transition-all duration-300"
+              >
+                <HiLogin size={16} />
+                Login
+              </Link>
               <DarkModeToggle />
 
               {/* Hamburger */}
@@ -242,6 +250,15 @@ export default function Navbar() {
                   {NAV_LINKS.map(({ label, to }, i) => (
                     <MobileLink key={to} to={to} label={label} index={i} onClick={() => setMobileOpen(false)} />
                   ))}
+                  {/* Mobile Employee Login */}
+                  <Link
+                    to="/employee"
+                    onClick={() => setMobileOpen(false)}
+                    className="flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl text-sm font-semibold text-white bg-gradient-to-r from-green-500 to-emerald-600 shadow-lg shadow-green-500/30 transition-all duration-200"
+                  >
+                    <HiLogin size={16} />
+                    Login
+                  </Link>
                   {/* Mobile Dark Mode Toggle */}
                   <div className="pt-3 pb-2 flex items-center justify-between px-4 py-3.5 rounded-xl bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10">
                     <span className="text-sm font-medium text-gray-700 dark:text-white/70">Dark Mode</span>

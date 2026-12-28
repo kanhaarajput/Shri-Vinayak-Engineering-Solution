@@ -116,6 +116,15 @@ export default function Footer() {
                   </Link>
                 </li>
               ))}
+              <li>
+                <Link
+                  to="/employee"
+                  className="group flex items-center gap-2 text-green-400 text-sm font-semibold hover:text-green-300 transition-colors"
+                >
+                  <HiArrowRight className="text-green-500/0 -ml-4 group-hover:text-green-500 group-hover:ml-0 transition-all duration-300" size={14} />
+                  Login
+                </Link>
+              </li>
             </ul>
           </motion.div>
 
